@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="da">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Det er da et fint kort :-)</title>
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.0/dist/maplibre-gl.css">
+<script src="https://unpkg.com/maplibre-gl@5.24.0/dist/maplibre-gl.js"></script>
+<style>
+  html, body { margin: 0; height: 100%; font-family: system-ui, sans-serif; }
+  #kort { position: fixed; inset: 0; height: 100dvh; }
+  #titel { position: fixed; top: 0; left: 0; right: 0; z-index: 2; margin: 0; padding: 8px 12px;
+           font-size: 1.1rem; background: rgba(255,255,255,.92); box-shadow: 0 1px 4px rgba(0,0,0,.2); }
+  #besked { position: fixed; top: 48px; left: 12px; right: 12px; z-index: 2; display: none;
+            padding: 8px 12px; background: #fff3cd; border-radius: 6px; }
+  .maplibregl-popup-content { max-width: min(300px, 85vw); max-height: 50dvh; overflow: auto; }
+
+  #valg {
+    position: fixed; top: 48px; left: 12px; z-index: 2;
+    background: rgba(255,255,255,.96); padding: 10px;
+    border-radius: 8px; box-shadow: 0 1px 5px #0003;
+    max-width: calc(100vw - 44px);
+  }
+  #valg p { margin: 0 0 8px; font-size: .85rem; }
+  #farver { display: flex; gap: 6px; flex-wrap: wrap; }
+  button {
+    min-height: 44px; padding: 8px 12px; border: 2px solid #ccc;
+    border-radius: 6px; background: white; color: #222;
+    font: inherit; cursor: pointer;
+  }
+  button[aria-pressed="true"] { border-color: #222; font-weight: bold; }
+  button:focus-visible { outline: 3px solid #e69500; outline-offset: 2px; }
+  #besked { top: 166px; }
+  .maplibregl-popup-close-button { min-width: 44px; min-height: 44px; }
+  .maplibregl-popup-content { padding: 16px; }
+  .maplibregl-popup-content h2 { font-size: 1rem; padding-right: 28px; }
+  .oplysninger { display: inline-flex; align-items: center; min-height: 44px; }
+  .maplibregl-ctrl-attrib { font-size: 10px; max-width: calc(100vw - 60px); }
+  #note {
+    position: fixed; bottom: 70px; left: 12px; z-index: 2;
+    max-width: min(260px, 65vw); background: rgba(255,255,255,.94);
+    padding: 8px 10px; border-radius: 6px; font-size: .8rem;
+    pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<h1 id="titel">Det er da et fint kort :-)</h1>
+<div id="besked" role="status"></div>
+<div id="kort"></div>
+<div id="valg" aria-label="Farvevalg">
+  <p>Fredede arealer · vælg en farve</p>
+  <div id="farver">
+    <button type="button" data-farve="#24834b" aria-pressed="true">Grøn</button>
+    <button type="button" data-farve="#2468bd" aria-pressed="false">Blå</button>
+    <button type="button" data-farve="#8750b5" aria-pressed="false">Lilla</button>
+  </div>
+</div>
+<div id="note">
+  Tryk på et fredet areal for oplysninger.<br>
+  Mørk stiplet linje: Københavns Kommune.<br>
+  Fredninger uden for grænsen kan også være vist.
+</div>
+<script>
+const kort = new maplibregl.Map({
+  container: 'kort',
+  style: 'https://tiles.openfreemap.org/styles/positron',
+  bounds: [[12.44, 55.60], [12.68, 55.75]], // erstat med områdets [[vest, syd], [øst, nord]]
+  attributionControl: false
+});
+kort.addControl(new maplibregl.AttributionControl({
+  compact: false, // kreditering skal altid være synlig
+  customAttribution: [
+    'Danmarks Miljøportal',
+    'Indeholder data fra Klimadatastyrelsen, DAGI, 25. oktober 2026'
+  ]
+}));
+kort.addControl(new maplibregl.NavigationControl(), 'bottom-right');
+
+function visBesked(tekst) {
+  const el = document.getElementById('besked');
+  el.textContent = tekst;
+  el.style.display = 'block';
+}
+
+// Kildernes navne til fejlbeskeder
+const kildenavne = {};
+function tilføjKilde(id, navn, kilde) {
+  kildenavne[id] = navn;
+  kort.addSource(id, kilde);
+}
+
+kort.on('error', hændelse => {
+  console.error(hændelse.error);
+  const navn = kildenavne[hændelse.sourceId];
+  visBesked(navn ? 'Kunne ikke hente data fra ' + navn + '. Prøv at genindlæse siden.'
+                 : 'Der skete en fejl på kortet. Prøv at genindlæse siden.');
+});
+
+kort.on('load', () => {
+  visBesked('Indlæser data …');
+  let fejl = false;
+  kort.on('error', () => { fejl = true; });
+
+  tilføjKilde('fredninger', 'Danmarks Miljøportal', {
+    type: 'geojson',
+    data: 'https://arealeditering-dist-geo.miljoeportal.dk/geoserver/ows?service=WFS&version=2.0.0&request=GetFeature&typeNames=dai:fredede_omr&outputFormat=application/json&srsName=EPSG:4326&bbox=12.44,55.60,12.68,55.75,CRS:84'
+  });
+
+  tilføjKilde('kommuner', 'Kommunegrænser', {
+    type: 'geojson',
+    data: 'https://steenhulthin.github.io/byg-din-egen-gis-applikation/data/kommuneinddeling.geojson'
+  });
+
+  kort.addLayer({
+    id: 'fredninger-flade',
+    type: 'fill',
+    source: 'fredninger',
+    paint: {
+      'fill-color': '#24834b',
+      'fill-opacity': 0.42
+    }
+  });
+
+  kort.addLayer({
+    id: 'fredninger-kant',
+    type: 'line',
+    source: 'fredninger',
+    paint: {
+      'line-color': '#24834b',
+      'line-width': 2
+    }
+  });
+
+  kort.addLayer({
+    id: 'kommune-kant',
+    type: 'line',
+    source: 'kommuner',
+    filter: ['==', ['get', 'navn'], 'København'],
+    paint: {
+      'line-color': '#263238',
+      'line-width': 2.5,
+      'line-dasharray': [3, 2]
+    }
+  });
+
+  document.querySelectorAll('[data-farve]').forEach(knap => {
+    knap.addEventListener('click', () => {
+      const farve = knap.dataset.farve;
+      kort.setPaintProperty('fredninger-flade', 'fill-color', farve);
+      kort.setPaintProperty('fredninger-kant', 'line-color', farve);
+      document.querySelectorAll('[data-farve]').forEach(anden => {
+        anden.setAttribute('aria-pressed', String(anden === knap));
+      });
+    });
+  });
+
+  kort.on('click', 'fredninger-flade', hændelse => {
+    const indhold = document.createElement('div');
+    const sete = new Set();
+
+    hændelse.features.forEach(objekt => {
+      const felter = objekt.properties || {};
+      const navn = felter.Fred_navn || 'Fredet område uden navn';
+      const nøgle = String(objekt.id || navn);
+      if (sete.has(nøgle)) return;
+      sete.add(nøgle);
+
+      const overskrift = document.createElement('h2');
+      overskrift.textContent = navn;
+      indhold.appendChild(overskrift);
+
+      const tekst = document.createElement('p');
+      tekst.textContent = 'Fredet område · Danmarks Miljøportal';
+      indhold.appendChild(tekst);
+
+      if (felter.Link) {
+        try {
+          const adresse = new URL(felter.Link);
+          if (adresse.protocol === 'https:' || adresse.protocol === 'http:') {
+            const link = document.createElement('a');
+            link.href = adresse.href;
+            link.textContent = 'Læs mere om fredningen';
+            link.className = 'oplysninger';
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            indhold.appendChild(link);
+          }
+        } catch {
+          // Ugyldige links vises ikke.
+        }
+      }
+    });
+
+    new maplibregl.Popup({ maxWidth: 'min(300px, 85vw)' })
+      .setLngLat(hændelse.lngLat)
+      .setDOMContent(indhold)
+      .addTo(kort);
+  });
+
+  kort.once('idle', () => {
+    if (fejl) return;
+    const objekter = kort.querySourceFeatures('fredninger');
+    if (objekter.length === 0) {
+      visBesked('Der vises ingen fredninger. Kilden kan være tom eller utilgængelig. Åbn Konsol med F12 og send eventuelle røde fejlmeddelelser.');
+    } else {
+      document.getElementById('besked').style.display = 'none';
+    }
+  });
+});
+</script>
+</body>
+</html>
